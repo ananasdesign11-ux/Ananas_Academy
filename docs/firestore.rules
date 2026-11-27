@@ -1,0 +1,39 @@
+// قواعد Firestore المقترحة — لم تُطبَّق. انسخها إلى Firebase Console > Firestore > Rules
+// بعد مراجعتها واختبارها في Rules Playground، لأن أي خطأ قد يمنع الطلاب من الوصول لبياناتهم.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() && request.auth.token.email in get(/databases/$(db)/documents/admins/main).data.adminEmails;
+    }
+    function enrolled(courseId) {
+      return signedIn() && (isAdmin() ||
+        (exists(/databases/$(db)/documents/users/$(request.auth.uid)/enrolledCourses/$(courseId)) &&
+         get(/databases/$(db)/documents/users/$(request.auth.uid)/enrolledCourses/$(courseId)).data.get('enrollmentActive', true) != false));
+    }
+
+    match /admins/{id}        { allow read: if signedIn(); allow write: if false; }
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == uid && !('isAdmin' in request.resource.data);
+      match /{sub=**} { allow read, write: if signedIn() && (request.auth.uid == uid || isAdmin()); }
+    }
+    match /userStats/{uid} {
+      allow read: if signedIn();
+      allow write: if signedIn() && (request.auth.uid == uid || isAdmin());   // TODO: انقل منح XP إلى Cloud Function
+      match /{sub=**} { allow read, write: if signedIn() && (request.auth.uid == uid || isAdmin()); }
+    }
+    match /courses/{courseId} {
+      allow read: if true;                       // قائمة الدورات عامة
+      allow write: if isAdmin();
+      match /lessons/{id}     { allow read: if enrolled(courseId); allow write: if isAdmin(); }
+      match /quizzes/{id}     { allow read: if enrolled(courseId); allow write: if isAdmin(); }
+      match /files/{id}       { allow read: if enrolled(courseId); allow write: if isAdmin(); }
+      match /settings/{id}    { allow read: if enrolled(courseId); allow write: if isAdmin(); }
+      match /assignments/{id} { allow read: if enrolled(courseId); allow update: if enrolled(courseId); allow create, delete: if isAdmin(); }
+      match /chat/{id}        { allow read: if enrolled(courseId); allow create: if enrolled(courseId) && request.resource.data.userId == request.auth.uid; allow update, delete: if isAdmin(); }
+      match /codes/{id}       { allow read, write: if signedIn(); }   // يحتاج تشديداً: الأفضل Cloud Function لاستبدال الأكواد
+    }
+  }
+}
